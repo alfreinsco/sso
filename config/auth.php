@@ -4,6 +4,11 @@ use App\Models\User;
 
 return [
 
+    'demo' => [
+        'email' => env('DEMO_ADMIN_EMAIL', 'admin@sso.local'),
+        'password' => env('DEMO_ADMIN_PASSWORD', 'password'),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Authentication Defaults
@@ -40,6 +45,10 @@ return [
     'guards' => [
         'web' => [
             'driver' => 'session',
+            'provider' => 'users',
+        ],
+        'api' => [
+            'driver' => 'passport',
             'provider' => 'users',
         ],
     ],

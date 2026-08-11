@@ -2,7 +2,9 @@
 
 namespace Database\Seeders;
 
+use App\Models\SsoApplication;
 use App\Models\User;
+use App\UserRole;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -15,11 +17,22 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // User::factory(10)->create();
+        $demoEmail = config('auth.demo.email');
+        $administrator = User::query()->where('email', $demoEmail)->first();
 
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-        ]);
+        if ($administrator === null) {
+            $administrator = User::factory()->create();
+        }
+
+        $administrator->forceFill([
+            'name' => 'Administrator '.config('app.name'),
+            'email' => $demoEmail,
+            'role' => UserRole::SuperAdmin,
+            'email_verified_at' => now(),
+        ])->save();
+
+        if (! SsoApplication::query()->exists()) {
+            SsoApplication::factory(18)->create();
+        }
     }
 }

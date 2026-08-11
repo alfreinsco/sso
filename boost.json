@@ -10,7 +10,9 @@
     "sail": false,
     "skills": [
         "infer-conventions",
+        "fortify-development",
         "laravel-best-practices",
+        "passport-development",
         "wayfinder-development",
         "pest-testing",
         "inertia-react-development",

@@ -1,10 +1,13 @@
 import { createInertiaApp } from '@inertiajs/react';
 
-const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
+createInertiaApp<{ name: string }>({
+    title: (title, page) => {
+        const appName =
+            typeof page.props.name === 'string' ? page.props.name : 'SSO';
 
-createInertiaApp({
-    title: (title) => (title ? `${title} - ${appName}` : appName),
+        return title ? `${title} - ${appName}` : appName;
+    },
     progress: {
-        color: '#4B5563',
+        color: '#2563EB',
     },
 });

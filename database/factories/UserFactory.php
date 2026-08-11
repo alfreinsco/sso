@@ -3,6 +3,8 @@
 namespace Database\Factories;
 
 use App\Models\User;
+use App\UserRole;
+use App\UserStatus;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -28,9 +30,35 @@ class UserFactory extends Factory
             'name' => fake()->name(),
             'email' => fake()->unique()->safeEmail(),
             'email_verified_at' => now(),
+            'role' => UserRole::User,
+            'status' => UserStatus::Active,
+            'locale' => 'id',
+            'timezone' => 'Asia/Jayapura',
             'password' => static::$password ??= Hash::make('password'),
+            'two_factor_secret' => null,
+            'two_factor_recovery_codes' => null,
+            'two_factor_confirmed_at' => null,
             'remember_token' => Str::random(10),
+            'last_login_at' => null,
+            'last_login_ip' => null,
+            'password_changed_at' => null,
+            'invited_at' => null,
         ];
+    }
+
+    public function administrator(): static
+    {
+        return $this->state(fn (): array => ['role' => UserRole::Admin]);
+    }
+
+    public function superAdministrator(): static
+    {
+        return $this->state(fn (): array => ['role' => UserRole::SuperAdmin]);
+    }
+
+    public function suspended(): static
+    {
+        return $this->state(fn (): array => ['status' => UserStatus::Suspended]);
     }
 
     /**

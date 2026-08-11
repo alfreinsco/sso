@@ -8,4 +8,52 @@
         'Instrument Sans', ui-sans-serif, system-ui, sans-serif,
         'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
         'Noto Color Emoji';
+
+    --color-brand-50: oklch(0.97 0.014 254);
+    --color-brand-100: oklch(0.93 0.032 255);
+    --color-brand-500: oklch(0.62 0.205 255);
+    --color-brand-600: oklch(0.55 0.22 258);
+    --color-brand-700: oklch(0.48 0.2 260);
+}
+
+@layer base {
+    html {
+        color-scheme: light;
+    }
+
+    body {
+        min-width: 320px;
+        background: theme(colors.slate.50);
+        font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+        text-rendering: optimizeLegibility;
+    }
+
+    button,
+    a,
+    select,
+    summary {
+        touch-action: manipulation;
+    }
+
+    button:not(:disabled),
+    select:not(:disabled),
+    summary {
+        cursor: pointer;
+    }
+
+    ::selection {
+        background: theme(colors.blue.200);
+        color: theme(colors.slate.950);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+    }
 }

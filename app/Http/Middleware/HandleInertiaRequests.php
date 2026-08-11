@@ -2,6 +2,8 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\SsoApplication;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -40,6 +42,17 @@ class HandleInertiaRequests extends Middleware
             'name' => config('app.name'),
             'auth' => [
                 'user' => $request->user(),
+                'permissions' => $request->user() ? [
+                    'manageApplications' => $request->user()->can('create', SsoApplication::class),
+                    'manageUsers' => $request->user()->can('viewAny', User::class),
+                    'viewAudit' => $request->user()->can('viewAudit'),
+                ] : [],
+            ],
+            'flash' => [
+                'success' => fn () => $request->session()->get('success'),
+                'error' => fn () => $request->session()->get('error'),
+                'status' => fn () => $request->session()->get('status'),
+                'clientSecret' => fn () => $request->session()->get('client_secret'),
             ],
         ];
     }
