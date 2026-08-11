@@ -349,6 +349,7 @@ Kemampuan modul:
 - Sinkronisasi otomatis ke tabel OAuth client Passport.
 - Rotasi secret untuk confidential client setelah konfirmasi password.
 - Revoke dan reaktivasi client.
+- Generator prompt AI berisi konfigurasi dan panduan integrasi aman untuk aplikasi klien.
 - Pencarian, filter, sorting, pagination 5–100 baris, dan visibilitas kolom.
 - State tabel tersimpan pada query string sehingga URL dapat dibagikan.
 - Seleksi eksplisit atau seluruh hasil lintas halaman.

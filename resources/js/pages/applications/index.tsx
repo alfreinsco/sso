@@ -1,5 +1,6 @@
 import { Form, Head, router, usePage } from '@inertiajs/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import {
     exportMethod as exportApplications,
@@ -13,8 +14,12 @@ import AppLayout from '@/layouts/app-layout';
 type Application = {
     id: number;
     name: string;
+    description: string | null;
     slug: string;
     client_id: string;
+    client_type: 'public' | 'confidential';
+    device_flow_enabled: boolean;
+    allowed_scopes: string[];
     platform: 'web' | 'mobile';
     protocol: 'oidc' | 'oauth2';
     environment: 'production' | 'staging' | 'development';
@@ -82,12 +87,26 @@ const columns = [
         sortable: true,
         hideable: true,
     },
-    { id: 'action', label: 'Aksi', sortable: false, hideable: false },
 ] as const;
 
 const defaultVisibleColumns = columns.map((column) => column.id);
 const inputClassName =
     'h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 outline-none transition focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 dark:border-slate-700 dark:bg-slate-900 dark:text-white';
+
+function normalizeVisibleColumns(value: string): string[] {
+    const validColumnIds = new Set<string>(columns.map((column) => column.id));
+    const visibleColumns = value
+        .split(',')
+        .filter((columnId) => validColumnIds.has(columnId));
+
+    if (visibleColumns.length > 0 && !visibleColumns.includes('name')) {
+        visibleColumns.unshift('name');
+    }
+
+    return visibleColumns.length > 0
+        ? visibleColumns
+        : [...defaultVisibleColumns];
+}
 
 function formatDate(value: string | null) {
     if (!value) {
@@ -98,6 +117,110 @@ function formatDate(value: string | null) {
         dateStyle: 'medium',
         timeStyle: 'short',
     }).format(new Date(value));
+}
+
+function buildAiIntegrationPrompt(
+    application: Application,
+    issuerUrl: string,
+): string {
+    const authorizationFlow =
+        application.client_type === 'public'
+            ? 'Authorization Code Grant dengan PKCE S256. Jangan gunakan atau meminta client secret karena ini public client.'
+            : 'Authorization Code Grant untuk confidential client. Lakukan token exchange hanya di backend dan baca client secret dari environment variable SSO_CLIENT_SECRET.';
+    const protocolInstructions =
+        application.protocol === 'oidc'
+            ? 'Gunakan OpenID Connect discovery, validasi ID token (signature, iss, aud, exp, nonce), lalu petakan identitas pengguna dari claim atau endpoint UserInfo.'
+            : 'Gunakan OAuth 2.0 Authorization Code untuk memperoleh access token, lalu ambil profil pengguna melalui /api/me sesuai scope yang diberikan.';
+    const deviceFlowInstructions = application.device_flow_enabled
+        ? 'Device Authorization Grant juga aktif. Implementasikan hanya jika aplikasi memiliki use case CLI, TV, IoT, atau perangkat input terbatas.'
+        : 'Device Authorization Grant tidak diaktifkan untuk client ini.';
+    const redirectUris = application.redirect_uris
+        .map((uri) => `  - ${uri}`)
+        .join('\n');
+    const scopes = application.allowed_scopes.join(' ') || 'openid profile';
+
+    return `Anda adalah senior software engineer yang bertugas mengintegrasikan aplikasi ini ke server SSO berbasis OAuth 2.0 / OpenID Connect. Kerjakan langsung di codebase aplikasi klien yang sedang terbuka dan ikuti konvensi, arsitektur, serta framework yang sudah digunakan.
+
+KONFIGURASI SSO
+- Nama aplikasi: ${application.name}
+- Platform: ${application.platform}
+- Environment: ${application.environment}
+- Protokol: ${application.protocol.toUpperCase()}
+- Client type: ${application.client_type}
+- Client ID: ${application.client_id}
+- Issuer URL: ${issuerUrl}
+- Discovery URL: ${issuerUrl}/.well-known/openid-configuration
+- Authorization endpoint: ${issuerUrl}/oauth/authorize
+- Token endpoint: ${issuerUrl}/oauth/token
+- JWKS endpoint: ${issuerUrl}/oauth/jwks
+- UserInfo endpoint: ${issuerUrl}/oauth/userinfo
+- Profile API alternatif: ${issuerUrl}/api/me
+- Device code endpoint: ${issuerUrl}/oauth/device/code
+- Device verification URL: ${issuerUrl}/oauth/device
+- Scope yang diizinkan: ${scopes}
+- Redirect URI yang terdaftar:
+${redirectUris}
+
+FLOW WAJIB
+- ${authorizationFlow}
+- ${protocolInstructions}
+- ${deviceFlowInstructions}
+- Gunakan redirect URI yang sama persis dengan daftar di atas.
+- Buat dan validasi state untuk mencegah CSRF/login injection.
+- Untuk OIDC, buat dan validasi nonce.
+- Jangan pernah menaruh client secret, access token, refresh token, atau private key di source code, frontend bundle, repository, maupun log.
+- Simpan konfigurasi pada environment variable dan tambahkan contoh aman ke file environment example.
+- Gunakan library OAuth/OIDC resmi atau yang aktif dipelihara untuk stack aplikasi. Jangan membuat implementasi kriptografi atau validasi JWT manual jika library tersedia.
+
+HASIL IMPLEMENTASI YANG DIMINTA
+1. Audit stack, pola autentikasi, router, session, middleware, dan test yang sudah ada sebelum mengubah kode.
+2. Tambahkan konfigurasi SSO yang tervalidasi: SSO_ISSUER_URL, SSO_CLIENT_ID, SSO_CLIENT_SECRET hanya untuk confidential client, SSO_REDIRECT_URI, dan SSO_SCOPES.
+3. Implementasikan endpoint/action login yang membuat authorization request dengan state, nonce untuk OIDC, PKCE untuk public client, scope, dan redirect_uri.
+4. Implementasikan callback yang memvalidasi state, menukar authorization code secara aman, memvalidasi token, mengambil profil pengguna, lalu membuat session aplikasi lokal.
+5. Petakan minimal sub, name, email, email_verified, role, locale, dan zoneinfo. Gunakan sub sebagai identifier eksternal yang stabil.
+6. Implementasikan refresh token secara aman bila dibutuhkan. Tangani token expired, consent ditolak, state tidak cocok, token exchange gagal, dan user tidak berizin tanpa membocorkan detail sensitif.
+7. Simpan token sesuai praktik terbaik stack: server-side session atau secure storage platform. Jangan gunakan localStorage untuk token sensitif jika ada opsi yang lebih aman.
+8. Tambahkan logout lokal yang membersihkan session dan token aplikasi dengan aman. Jangan mengarang endpoint logout SSO yang tidak tersedia di discovery document.
+9. Tambahkan test untuk authorization redirect, callback sukses, state/nonce/PKCE invalid, token exchange gagal, serta akses route yang dilindungi.
+10. Perbarui dokumentasi setup, environment variable, callback URL, dan langkah menjalankan test.
+
+ATURAN OUTPUT
+- Implementasikan perubahan, jangan hanya memberikan contoh pseudo-code.
+- Gunakan nama file dan pola yang sesuai codebase.
+- Jangan mengubah server SSO ini.
+- Jangan menambahkan dependency jika kemampuan yang setara sudah tersedia.
+- Setelah selesai, jalankan formatter, lint, typecheck, test, dan build yang relevan.
+- Ringkas file yang berubah, keputusan keamanan, serta command verifikasi yang dijalankan.`;
+}
+
+async function writeToClipboard(value: string): Promise<void> {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(value);
+
+            return;
+        } catch (error) {
+            if (typeof document === 'undefined') {
+                throw error;
+            }
+        }
+    }
+
+    const textarea = document.createElement('textarea');
+    textarea.value = value;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+
+    const copied = document.execCommand('copy');
+    textarea.remove();
+
+    if (!copied) {
+        throw new Error('Clipboard is unavailable.');
+    }
 }
 
 function PageNumberInput({
@@ -396,6 +519,408 @@ function RegistrationDialog({
     );
 }
 
+function DetailItem({
+    label,
+    children,
+}: {
+    label: string;
+    children: ReactNode;
+}) {
+    return (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/60">
+            <dt className="text-[11px] font-bold tracking-[0.08em] text-slate-400 uppercase">
+                {label}
+            </dt>
+            <dd className="mt-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
+                {children}
+            </dd>
+        </div>
+    );
+}
+
+function ApplicationDetailDialog({
+    application,
+    onClose,
+}: {
+    application: Application | null;
+    onClose: () => void;
+}) {
+    const dialogRef = useRef<HTMLDivElement>(null);
+    const closeButtonRef = useRef<HTMLButtonElement>(null);
+    const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [copiedKey, setCopiedKey] = useState<string | null>(null);
+    const [copyFailed, setCopyFailed] = useState(false);
+
+    useEffect(() => {
+        if (!application) {
+            return;
+        }
+
+        const previouslyFocused =
+            document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null;
+        const previousOverflow = document.body.style.overflow;
+        const focusFrame = window.requestAnimationFrame(() =>
+            closeButtonRef.current?.focus(),
+        );
+
+        document.body.style.overflow = 'hidden';
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                onClose();
+
+                return;
+            }
+
+            if (event.key !== 'Tab' || !dialogRef.current) {
+                return;
+            }
+
+            const focusableElements = Array.from(
+                dialogRef.current.querySelectorAll<HTMLElement>(
+                    'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+                ),
+            );
+
+            if (focusableElements.length === 0) {
+                return;
+            }
+
+            const firstElement = focusableElements[0];
+            const lastElement = focusableElements[focusableElements.length - 1];
+
+            if (event.shiftKey && document.activeElement === firstElement) {
+                event.preventDefault();
+                lastElement.focus();
+            } else if (
+                !event.shiftKey &&
+                document.activeElement === lastElement
+            ) {
+                event.preventDefault();
+                firstElement.focus();
+            }
+        };
+
+        window.addEventListener('keydown', handleKeyDown);
+
+        return () => {
+            window.cancelAnimationFrame(focusFrame);
+            window.removeEventListener('keydown', handleKeyDown);
+            document.body.style.overflow = previousOverflow;
+            previouslyFocused?.focus();
+        };
+    }, [application, onClose]);
+
+    useEffect(() => {
+        return () => {
+            if (copyTimerRef.current) {
+                clearTimeout(copyTimerRef.current);
+            }
+        };
+    }, []);
+
+    if (!application) {
+        return null;
+    }
+
+    const copyValue = async (value: string, feedbackKey: string) => {
+        try {
+            await writeToClipboard(value);
+            setCopiedKey(feedbackKey);
+            setCopyFailed(false);
+
+            if (copyTimerRef.current) {
+                clearTimeout(copyTimerRef.current);
+            }
+
+            copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1800);
+        } catch {
+            setCopiedKey(null);
+            setCopyFailed(true);
+        }
+    };
+
+    return (
+        <div
+            aria-describedby="application-detail-description"
+            aria-labelledby="application-detail-title"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6"
+            role="dialog"
+        >
+            <button
+                aria-label="Tutup detail aplikasi"
+                className="absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]"
+                onClick={onClose}
+                type="button"
+            />
+            <div
+                className="relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-3xl dark:bg-slate-900"
+                ref={dialogRef}
+            >
+                <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-5 sm:px-6 dark:border-slate-800">
+                    <div className="flex min-w-0 items-start gap-3.5">
+                        <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-400/10 dark:text-blue-300">
+                            <Icon
+                                name={
+                                    application.platform === 'web'
+                                        ? 'globe'
+                                        : 'smartphone'
+                                }
+                                size={20}
+                            />
+                        </span>
+                        <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <h2
+                                    className="truncate text-lg font-bold text-slate-950 dark:text-white"
+                                    id="application-detail-title"
+                                >
+                                    {application.name}
+                                </h2>
+                                <StatusBadge status={application.status} />
+                            </div>
+                            <p
+                                className="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400"
+                                id="application-detail-description"
+                            >
+                                {application.description ||
+                                    'Detail konfigurasi dan aktivitas aplikasi SSO.'}
+                            </p>
+                        </div>
+                    </div>
+                    <button
+                        aria-label="Tutup detail aplikasi"
+                        className="flex size-11 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-blue-600 dark:hover:bg-slate-800 dark:hover:text-white"
+                        onClick={onClose}
+                        ref={closeButtonRef}
+                        type="button"
+                    >
+                        <Icon name="x" size={20} />
+                    </button>
+                </div>
+
+                <div className="overflow-y-auto px-5 py-5 sm:px-6 sm:py-6">
+                    <section aria-labelledby="client-identity-title">
+                        <div className="mb-3 flex items-center justify-between gap-3">
+                            <h3
+                                className="text-xs font-bold tracking-[0.08em] text-slate-500 uppercase dark:text-slate-400"
+                                id="client-identity-title"
+                            >
+                                Identitas client
+                            </h3>
+                            <button
+                                className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-bold text-blue-700 transition hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-blue-500/30 dark:bg-blue-400/10 dark:text-blue-200 dark:hover:bg-blue-400/15"
+                                onClick={() =>
+                                    copyValue(
+                                        application.client_id,
+                                        'client-id',
+                                    )
+                                }
+                                type="button"
+                            >
+                                <Icon
+                                    name={
+                                        copiedKey === 'client-id'
+                                            ? 'check'
+                                            : 'copy'
+                                    }
+                                    size={16}
+                                />
+                                {copiedKey === 'client-id'
+                                    ? 'Client ID tersalin'
+                                    : 'Salin Client ID'}
+                            </button>
+                        </div>
+                        <code className="block overflow-x-auto rounded-xl border border-slate-200 bg-slate-950 px-4 py-3 text-xs leading-6 break-all text-slate-100 dark:border-slate-700">
+                            {application.client_id}
+                        </code>
+                    </section>
+
+                    <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        <DetailItem label="Platform">
+                            {application.platform.toUpperCase()}
+                        </DetailItem>
+                        <DetailItem label="Protokol">
+                            {application.protocol.toUpperCase()}
+                        </DetailItem>
+                        <DetailItem label="Environment">
+                            {application.environment}
+                        </DetailItem>
+                        <DetailItem label="Tipe client">
+                            {application.client_type}
+                        </DetailItem>
+                        <DetailItem label="Device flow">
+                            {application.device_flow_enabled
+                                ? 'Diaktifkan'
+                                : 'Tidak aktif'}
+                        </DetailItem>
+                        <DetailItem label="Uptime">
+                            {application.uptime_percent.toLocaleString(
+                                'id-ID',
+                                {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                },
+                            )}
+                            %
+                        </DetailItem>
+                        <DetailItem label="Login berhasil">
+                            {application.successful_logins_24h.toLocaleString(
+                                'id-ID',
+                            )}
+                        </DetailItem>
+                        <DetailItem label="Login gagal">
+                            {application.failed_logins_24h.toLocaleString(
+                                'id-ID',
+                            )}
+                        </DetailItem>
+                    </dl>
+
+                    <div className="mt-5 grid gap-5 lg:grid-cols-2">
+                        <section aria-labelledby="redirect-uri-title">
+                            <h3
+                                className="text-xs font-bold tracking-[0.08em] text-slate-500 uppercase dark:text-slate-400"
+                                id="redirect-uri-title"
+                            >
+                                Redirect URI
+                            </h3>
+                            <div className="mt-3 flex flex-col gap-2">
+                                {application.redirect_uris.map((uri) => (
+                                    <div
+                                        className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 pl-3 dark:border-slate-800 dark:bg-slate-950/60"
+                                        key={uri}
+                                    >
+                                        <code className="min-w-0 flex-1 text-xs leading-5 break-all text-slate-600 dark:text-slate-300">
+                                            {uri}
+                                        </code>
+                                        <button
+                                            aria-label={`Salin redirect URI ${uri}`}
+                                            className="flex size-11 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white hover:text-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600 dark:hover:bg-slate-800 dark:hover:text-blue-300"
+                                            onClick={() =>
+                                                copyValue(
+                                                    uri,
+                                                    `redirect-uri:${uri}`,
+                                                )
+                                            }
+                                            title="Salin redirect URI"
+                                            type="button"
+                                        >
+                                            <Icon
+                                                name={
+                                                    copiedKey ===
+                                                    `redirect-uri:${uri}`
+                                                        ? 'check'
+                                                        : 'copy'
+                                                }
+                                                size={16}
+                                            />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        </section>
+
+                        <section aria-labelledby="scope-title">
+                            <h3
+                                className="text-xs font-bold tracking-[0.08em] text-slate-500 uppercase dark:text-slate-400"
+                                id="scope-title"
+                            >
+                                Scope diizinkan
+                            </h3>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                                {application.allowed_scopes.length > 0 ? (
+                                    application.allowed_scopes.map((scope) => (
+                                        <span
+                                            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300"
+                                            key={scope}
+                                        >
+                                            {scope}
+                                        </span>
+                                    ))
+                                ) : (
+                                    <p className="text-sm text-slate-400">
+                                        Tidak ada scope yang dikonfigurasi.
+                                    </p>
+                                )}
+                            </div>
+                        </section>
+                    </div>
+
+                    <dl className="mt-5 grid gap-3 sm:grid-cols-2">
+                        <DetailItem label="Pemilik">
+                            <span className="block">
+                                {application.owner_name}
+                            </span>
+                            <span className="mt-1 block text-xs font-normal text-slate-500 dark:text-slate-400">
+                                {application.owner_email}
+                            </span>
+                        </DetailItem>
+                        <DetailItem label="Slug">
+                            <code className="font-mono text-xs">
+                                {application.slug}
+                            </code>
+                        </DetailItem>
+                        <DetailItem label="Terakhir aktif">
+                            {formatDate(application.last_used_at)}
+                        </DetailItem>
+                        <DetailItem label="Terdaftar">
+                            {formatDate(application.created_at)}
+                        </DetailItem>
+                    </dl>
+                </div>
+
+                <div className="flex flex-col gap-3 border-t border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 dark:border-slate-800">
+                    <p
+                        aria-live="polite"
+                        className={`text-xs ${copyFailed ? 'text-red-600 dark:text-red-300' : 'text-slate-400'}`}
+                    >
+                        {copyFailed
+                            ? 'Tidak dapat menyalin. Pilih dan salin nilai secara manual.'
+                            : copiedKey
+                              ? 'Nilai berhasil disalin ke clipboard.'
+                              : 'Salin nilai teknis atau prompt integrasi untuk developer.'}
+                    </p>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                        <button
+                            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white transition hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                            onClick={() =>
+                                copyValue(
+                                    buildAiIntegrationPrompt(
+                                        application,
+                                        window.location.origin,
+                                    ),
+                                    'ai-prompt',
+                                )
+                            }
+                            type="button"
+                        >
+                            <Icon
+                                name={
+                                    copiedKey === 'ai-prompt' ? 'check' : 'copy'
+                                }
+                                size={16}
+                            />
+                            {copiedKey === 'ai-prompt'
+                                ? 'Prompt AI tersalin'
+                                : 'Salin Prompt AI'}
+                        </button>
+                        <button
+                            className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                            onClick={onClose}
+                            type="button"
+                        >
+                            Tutup
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 export default function ApplicationsIndex({
     applications,
     filters,
@@ -409,11 +934,12 @@ export default function ApplicationsIndex({
     });
     const [visibleColumns, setVisibleColumns] = useState<string[]>(
         filters.visible_columns
-            ? filters.visible_columns.split(',')
-            : defaultVisibleColumns,
+            ? normalizeVisibleColumns(filters.visible_columns)
+            : [...defaultVisibleColumns],
     );
     const [loading, setLoading] = useState(false);
-    const [copiedId, setCopiedId] = useState<number | null>(null);
+    const [selectedApplication, setSelectedApplication] =
+        useState<Application | null>(null);
     const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const selectAllRef = useRef<HTMLInputElement>(null);
 
@@ -588,12 +1114,6 @@ export default function ApplicationsIndex({
         );
     };
 
-    const copyClientId = async (application: Application) => {
-        await navigator.clipboard.writeText(application.client_id);
-        setCopiedId(application.id);
-        window.setTimeout(() => setCopiedId(null), 1800);
-    };
-
     const resetFilters = () => {
         setSearch('');
         navigate(
@@ -633,6 +1153,11 @@ export default function ApplicationsIndex({
             <RegistrationDialog
                 onClose={() => setRegistrationOpen(false)}
                 open={registrationOpen}
+            />
+            <ApplicationDetailDialog
+                application={selectedApplication}
+                key={selectedApplication?.id ?? 'application-detail'}
+                onClose={() => setSelectedApplication(null)}
             />
 
             <section
@@ -857,7 +1382,8 @@ export default function ApplicationsIndex({
                             className="sr-only"
                             id="applications-table-title"
                         >
-                            Daftar aplikasi yang terhubung ke {name}
+                            Daftar aplikasi yang terhubung ke {name}. Klik baris
+                            atau tekan Enter untuk membuka detail.
                         </caption>
                         <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] tracking-[0.08em] text-slate-500 uppercase dark:bg-slate-950 dark:text-slate-400">
                             <tr>
@@ -904,7 +1430,7 @@ export default function ApplicationsIndex({
                                                       ? 'none'
                                                       : undefined
                                             }
-                                            className={`border-b border-slate-200 px-4 py-3 font-bold whitespace-nowrap dark:border-slate-800 ${column.id === 'action' ? 'sticky right-0 z-10 bg-slate-50 text-right dark:bg-slate-950' : ''}`}
+                                            className="border-b border-slate-200 px-4 py-3 font-bold whitespace-nowrap dark:border-slate-800"
                                             key={column.id}
                                             scope="col"
                                         >
@@ -959,10 +1485,53 @@ export default function ApplicationsIndex({
 
                                       return (
                                           <tr
-                                              className={`group transition-colors ${rowBackground}`}
+                                              aria-haspopup="dialog"
+                                              aria-label={`Lihat detail ${application.name}`}
+                                              aria-selected={selected}
+                                              className={`group cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 ${rowBackground}`}
                                               key={application.id}
+                                              onClick={(event) => {
+                                                  if (
+                                                      (
+                                                          event.target as HTMLElement
+                                                      ).closest(
+                                                          'button, input, a, label, select, textarea',
+                                                      )
+                                                  ) {
+                                                      return;
+                                                  }
+
+                                                  setSelectedApplication(
+                                                      application,
+                                                  );
+                                              }}
+                                              onKeyDown={(event) => {
+                                                  if (
+                                                      event.target !==
+                                                      event.currentTarget
+                                                  ) {
+                                                      return;
+                                                  }
+
+                                                  if (
+                                                      event.key === 'Enter' ||
+                                                      event.key === ' '
+                                                  ) {
+                                                      event.preventDefault();
+                                                      setSelectedApplication(
+                                                          application,
+                                                      );
+                                                  }
+                                              }}
+                                              tabIndex={0}
+                                              title="Klik untuk melihat detail aplikasi"
                                           >
-                                              <td className="px-4 py-4">
+                                              <td
+                                                  className="px-4 py-4"
+                                                  onClick={(event) =>
+                                                      event.stopPropagation()
+                                                  }
+                                              >
                                                   <input
                                                       aria-label={`Pilih ${application.name}`}
                                                       checked={selected}
@@ -1086,35 +1655,6 @@ export default function ApplicationsIndex({
                                                               }
                                                           />
                                                       </div>
-                                                  </td>
-                                              )}
-                                              {visibleColumnSet.has(
-                                                  'action',
-                                              ) && (
-                                                  <td
-                                                      className={`sticky right-0 px-4 py-4 text-right ${selected ? 'bg-blue-50 dark:bg-slate-900' : 'bg-white group-hover:bg-slate-50 dark:bg-slate-900 dark:group-hover:bg-slate-800'}`}
-                                                  >
-                                                      <button
-                                                          aria-label={`Salin Client ID ${application.name}`}
-                                                          className="inline-flex size-10 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:hover:bg-blue-400/10 dark:hover:text-blue-300"
-                                                          onClick={() =>
-                                                              copyClientId(
-                                                                  application,
-                                                              )
-                                                          }
-                                                          title="Salin Client ID"
-                                                          type="button"
-                                                      >
-                                                          <Icon
-                                                              name={
-                                                                  copiedId ===
-                                                                  application.id
-                                                                      ? 'check'
-                                                                      : 'copy'
-                                                              }
-                                                              size={17}
-                                                          />
-                                                      </button>
                                                   </td>
                                               )}
                                           </tr>
